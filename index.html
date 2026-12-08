@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>長官中英一覽表 V21</title>
+<title>長官中英一覽表 V22</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
@@ -3165,6 +3165,15 @@
     padding: 36px 24px 60px;
   }
 
+  /* ── V22：GitHub 雲端資料監測（security repo 的排程與容量） ── */
+  .cm{display:block;margin:0 0 10px;font-size:11px;color:var(--ink-soft);}
+  .cm a{display:inline-flex;align-items:center;gap:6px;padding:3px 9px;background:#fff;border:1px solid var(--paper-line);
+    border-radius:999px;color:inherit;text-decoration:none;}
+  .cm a:hover{border-color:var(--gold-light);}
+  .cm .cm-dot{width:8px;height:8px;border-radius:50%;background:#bbb;display:inline-block;}
+  .cm.ok .cm-dot{background:var(--ok);} .cm.warn .cm-dot{background:var(--warn);} .cm.bad .cm-dot{background:var(--danger);}
+  .cm.bad a{border-color:var(--danger);color:var(--danger);font-weight:700;}
+  .cm .sm-bar i{background:var(--ok);} .cm.capwarn .sm-bar i{background:var(--warn);} .cm.capbad .sm-bar i{background:var(--danger);}
   /* ── V5：瀏覽器儲存空間監測（整個 taitraaah09-sudo.github.io 共用） ── */
   .sm{display:inline-block;position:relative;margin:0 0 8px;font-size:11px;color:var(--ink-soft);}
   .sm-pill{display:inline-flex;vertical-align:middle;align-items:center;gap:6px;padding:3px 9px;background:#fff;
@@ -3495,11 +3504,14 @@
       <button type="button" class="sm-clean" id="sm-clean" title="只清各工具的快取（名稱有 cache 的），不會動到任何紀錄或設定">🧹 清除快取</button>
       <div class="sm-panel" id="sm-panel"></div>
     </div>
+    <div class="cm" id="cm"><a href="https://taitraaah09-sudo.github.io/security/cloud-monitor_V1.html" target="_blank" rel="noopener" id="cm-a" title="點開看完整監控台">
+      <span>☁️ GitHub 雲端</span><span class="sm-bar"><i id="cm-fill"></i></span>
+      <span class="sm-num" id="cm-num">讀取中…</span><span class="cm-dot"></span><span id="cm-st"></span></a></div>
     <div id="directory-view">
     <div class="header">
       <div>
         <a href="https://taitraaah09-sudo.github.io/AllVIPWiki/2870.html" target="_blank" rel="noopener" class="btn" style="text-decoration:none; font-size:13px; display:inline-flex; margin-bottom:8px;">📜 提詞機</a>
-        <h1>長官中英一覽表<span style="font-size:15px; font-weight:700; color:var(--gold); margin-left:8px; letter-spacing:0.05em; vertical-align:middle;">V21</span><span class="v-note">1124改</span></h1>
+        <h1>長官中英一覽表<span style="font-size:15px; font-weight:700; color:var(--gold); margin-left:8px; letter-spacing:0.05em; vertical-align:middle;">V22</span><span class="v-note">1208改</span></h1>
       </div>
       <div style="display:flex; flex-direction:column; align-items:flex-end; gap:10px;">
         <button id="gen-entry-btn" class="btn btn--primary" style="font-size:15px; font-weight:700; padding:12px 28px; box-shadow:0 2px 10px rgba(28,43,58,0.25);">📋 活動組專用</button>
@@ -3984,6 +3996,44 @@
   setInterval(()=>{ if(!document.hidden) paint(); },30000);
   document.addEventListener('visibilitychange',()=>{ if(!document.hidden) paint(); });
   addEventListener('storage',paint);   // 其他分頁寫入時也會更新
+})();
+</script>
+<script>
+/* V22：GitHub 雲端資料監測 — 讀 security repo 排程寫的 health.json＋GitHub API 的 repo 大小 */
+(function(){
+  const REPO='taitraAAH09-sudo/security', el=document.getElementById('cm');
+  const tpe=()=>new Date(Date.now()+8*3600e3), ds=d=>d.toISOString().slice(0,10);
+  const prevWd=d=>{const x=new Date(d);do{x.setUTCDate(x.getUTCDate()-1);}while(x.getUTCDay()%6===0);return x;};
+  const lagWd=(a,b)=>{let n=0,x=new Date(a+'T00:00:00Z');const e=new Date(b+'T00:00:00Z');while(x<e){x.setUTCDate(x.getUTCDate()+1);if(x.getUTCDay()%6)n++;}return n;};
+  function expect(k){const n=tpe(),wd=n.getUTCDay(),m=n.getUTCHours()*60+n.getUTCMinutes(),isWd=wd>=1&&wd<=5;
+    if(k==='mag7')return ds(prevWd(m>=460?n:new Date(n-864e5)));
+    return ds(isWd&&m>=(k==='market'?1000:1130)?n:prevWd(n));}
+  const T=[['mag7','美股','us'],['market','台股收盤','d'],['stockx','盤後篩選','x'],['holdings','ETF成分','holdings']];
+  async function go(){
+    let H=null,kb=null;
+    for(const u of ['/security/etfdata/health.json','https://raw.githubusercontent.com/'+REPO+'/main/etfdata/health.json']){
+      try{const r=await fetch(u+'?t='+Date.now(),{cache:'no-store'});if(r.ok){H=await r.json();break;}}catch(e){}}
+    try{const r=await fetch('https://api.github.com/repos/'+REPO);if(r.ok)kb=(await r.json()).size;}catch(e){}
+    if(kb==null&&H)kb=H.repo_kb;
+    const pct=kb?kb/1048576*100:0;
+    document.getElementById('cm-fill').style.width=Math.max(1,Math.min(100,pct)).toFixed(1)+'%';
+    document.getElementById('cm-num').textContent=kb?((kb/1024).toFixed(0)+' MB / 1 GB（'+pct.toFixed(1)+'%）'):'容量 —';
+    let lv='ok',bad=[];
+    if(!H){lv='';document.getElementById('cm-st').textContent='尚無排程紀錄';}
+    else{
+      for(const [k,n,part] of T){
+        const run=(H.runs||[]).find(r=>r[k]&&r[k]!=='skipped'); let l='ok';
+        if(k==='holdings'){const ok=(H.last_ok||{}).holdings,h=ok?(Date.now()-new Date(ok))/36e5:1e9;l=h<=30?'ok':h<=80?'warn':'bad';}
+        else{const last=((H.parts||{})[part]||{}).last,ex=expect(k);l=!last?'bad':last>=ex?'ok':lagWd(last,ex)<=1?'warn':'bad';}
+        if(run&&run[k]==='failure')l=l==='ok'?'warn':'bad';
+        if(l!=='ok')bad.push(n+(l==='bad'?'✗':'⚠'));
+        if(l==='bad'||(l==='warn'&&lv==='ok'))lv=l;
+      }
+      document.getElementById('cm-st').textContent=lv==='ok'?'排程正常':bad.join('、');
+    }
+    el.className='cm '+lv+(pct>=85?' capbad':pct>=70?' capwarn':'');
+  }
+  go(); setInterval(go,30*60e3);
 })();
 </script>
 </body>
