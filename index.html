@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>長官中英一覽表 V23</title>
+<title>長官中英一覽表 V26</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
@@ -418,6 +418,7 @@
     generatorView.style.display = 'block';
     genSearchInput.value = '';
     renderGenResults();
+    if (!selectedOfficers.length && !scheduleOfficers.length && !rollcallOfficers.length) sfOpen();   // 進來先跳快速填單
   }
   function closeGenPwModal() { genPwModal.classList.remove('modal--open'); }
   function tryGenUnlock() {
@@ -1418,16 +1419,23 @@
     let listHtml = '';
     const unveilList = lineupUnveilList();
     if (!unveilList.length) { alert('揭幕目前沒有人'); return; }
-    unveilList.forEach((s, i) => {
+    const unveilItem = (s, n) => {
       const r = s.record;
       const zh = [r.companyZh, [r.nameZh, r.titleZh].filter(Boolean).join('')].filter(Boolean).join(' ');
       const en = [r.nameEn, r.titleEn, r.companyEn].filter(Boolean).join(', ');
       // 編號懸掛縮排：換行時文字對齊在編號後面
-      listHtml += `<p style="font-size:16pt; margin:10px 0 0 32pt; text-indent:-32pt; font-family:${KAI};">${i + 1}.&nbsp;&nbsp;${esc(zh)}</p>`;
-      if (en) {
-        listHtml += `<p style="font-size:14pt; margin:6px 0 0 32pt; font-family:'Times New Roman',${KAI};">${esc(en)}</p>`;
-      }
-    });
+      let h = `<p style="font-size:16pt; margin:10px 0 0 32pt; text-indent:-32pt; font-family:${KAI};">${n}.&nbsp;&nbsp;${esc(zh)}</p>`;
+      if (en) h += `<p style="font-size:14pt; margin:6px 0 0 32pt; font-family:'Times New Roman',${KAI};">${esc(en)}</p>`;
+      return h;
+    };
+    const secondList = lineupSplit ? selectedOfficers.filter(isPhotoOnly) : [];
+    const secHead = t => `<p style="font-size:15pt; font-weight:bold; margin:16px 0 0; font-family:${KAI};">${t}</p>`;
+    if (secondList.length) listHtml += secHead('第一梯　揭幕');
+    unveilList.forEach((s, i) => { listHtml += unveilItem(s, i + 1); });
+    if (secondList.length) {
+      listHtml += secHead('第二梯　合影');
+      secondList.forEach((s, i) => { listHtml += unveilItem(s, unveilList.length + i + 1); });   // 號碼接著第一梯
+    }
 
     const html = `
       <html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
@@ -3109,6 +3117,404 @@
     document.getElementById('recep-toggle').textContent = open ? '▾ 接待計畫（暫時不用，點此收起）' : '▸ 接待計畫（暫時不用，點此展開）';
   });
 
+
+  // ================= 快速填單（致詞／唱名／揭幕合影 一次打完，再帶回前面） =================
+  const SF_COLS = [
+    { key: 'speech', no: 1, title: '程序表致詞' },
+    { key: 'roll',   no: 2, title: '唱名名單' },
+    { key: 'unveil', no: 3, title: '揭幕／合影' }
+  ];
+  const sfData = { speech: [], roll: [], unveil: [] };   // 每列 { text, rec, batch, flash }
+  let sfSplit = false;                                    // 揭幕是否分兩梯
+  let sfDrag = null;                                      // 拖曳中的 { k, item }
+  let sfDdIdx = 0, sfDdHits = [], sfDdCtx = null;
+  const sfNewRow = (rec, batch) => ({ text: rec ? (rec.nameZh || rec.companyZh || '') : '', rec: rec || null, batch: batch || 'both', flash: false });
+  const sfEmpty = it => !it.rec && !it.text.trim();
+
+  const sfOv = document.createElement('div');
+  sfOv.id = 'sf-overlay';
+  sfOv.innerHTML = `
+    <div class="sf-wrap" role="dialog" aria-label="快速填單">
+      <div class="sf-head">
+        <div>
+          <h2>⚡ 快速填單</h2>
+          <p>打名字自動比對已建立的貴賓　·　Enter 換下一號　·　空白列按 Enter 跳下一欄　·　按住 ⠿ 拖曳調整順序（Alt＋↑↓ 也可以）</p>
+        </div>
+        <button type="button" class="sf-x" id="sf-x" title="關閉">✕</button>
+      </div>
+      <div class="sf-grid">
+        ${SF_COLS.map(c => `
+          <section class="sf-col" data-k="${c.key}">
+            <div class="sf-ch">
+              <span class="sf-step">${c.no}</span><h3>${c.title}</h3>
+              ${c.key === 'unveil' ? '<button type="button" class="sf-split" id="sf-split-btn">分兩梯次</button>' : ''}
+              <span class="sf-count"></span>
+            </div>
+            <div class="sf-rows"></div>
+          </section>`).join('')}
+      </div>
+      <div class="sf-foot">
+        <div class="sf-msg" id="sf-msg">致詞的人會自動進「唱名」和「揭幕／合影」</div>
+        <button type="button" id="sf-skip" class="btn">略過，手動填</button>
+        <button type="button" id="sf-done" class="btn btn--primary">✓ 完成，帶回前面</button>
+      </div>
+    </div>`;
+  document.body.appendChild(sfOv);
+  const sfDd = document.createElement('div');
+  sfDd.id = 'sf-dd';
+  document.body.appendChild(sfDd);
+  const sfMsg = t => { document.getElementById('sf-msg').textContent = t || '致詞的人會自動進「唱名」和「揭幕／合影」'; };
+  const sfSec = k => sfOv.querySelector(`.sf-col[data-k="${k}"]`);
+
+  // ---- 分組（只有揭幕欄分兩梯時才有兩組）----
+  function sfGroups(k) {
+    if (k === 'unveil' && sfSplit) return [
+      { batch: 'both',  label: '第一梯　揭幕＋合影', cls: 'g1' },
+      { batch: 'photo', label: '第二梯　只合影',     cls: 'g2' }
+    ];
+    return [{ batch: null, label: '', cls: '' }];
+  }
+  const sfInGroup = (g, it) => g.batch === null || it.batch === g.batch;
+  const sfGroupOf = (k, it) => sfGroups(k).find(g => sfInGroup(g, it)) || sfGroups(k)[0];
+
+  function sfNormalize(k) {
+    const arr = sfData[k];
+    sfGroups(k).forEach(g => {
+      const idxs = () => arr.map((it, i) => sfInGroup(g, it) ? i : -1).filter(i => i >= 0);
+      let ix = idxs();
+      while (ix.length > 1 && sfEmpty(arr[ix[ix.length - 1]]) && sfEmpty(arr[ix[ix.length - 2]])) { arr.splice(ix[ix.length - 1], 1); ix = idxs(); }
+      if (!ix.length || !sfEmpty(arr[ix[ix.length - 1]])) arr.push(sfNewRow(null, g.batch || 'both'));
+    });
+  }
+
+  // ---- 搜尋 ----
+  function sfSearch(q) {
+    const k = (q || '').trim().toLowerCase();
+    if (!k) return [];
+    const out = [];
+    allRecords.forEach(r => {
+      const nm = (r.nameZh || '').toLowerCase(), ne = (r.nameEn || '').toLowerCase();
+      const hay = [r.companyZh, r.companyEn, r.nameZh, r.nameEn, r.titleZh, r.titleEn].filter(Boolean).join(' ').toLowerCase();
+      let s = -1;
+      if (nm === k) s = 0; else if (nm.startsWith(k)) s = 1; else if (nm.includes(k) || ne.includes(k)) s = 2; else if (hay.includes(k)) s = 3;
+      if (s >= 0) out.push([s, r]);
+    });
+    out.sort((a, b) => a[0] - b[0]);
+    return out.slice(0, 8).map(x => x[1]);
+  }
+  function sfHideDd() { sfDd.style.display = 'none'; sfDdCtx = null; sfDdHits = []; }
+  function sfShowDd(inp, k, it) {
+    sfDdHits = sfSearch(inp.value);
+    if (!sfDdHits.length) { sfHideDd(); return; }
+    sfDdCtx = { k, it, inp };
+    if (sfDdIdx >= sfDdHits.length) sfDdIdx = 0;
+    sfDd.innerHTML = '';
+    sfDdHits.forEach((r, n) => {
+      const o = document.createElement('div');
+      o.className = 'sf-opt' + (n === sfDdIdx ? ' on' : '');
+      o.innerHTML = `<b>${esc(r.nameZh || r.companyZh)}</b>　${esc(r.titleZh || '')}<small>${esc(r.companyZh || '')}</small>`;
+      o.addEventListener('mousedown', e => { e.preventDefault(); sfPick(k, it, r, true); });
+      sfDd.appendChild(o);
+    });
+    const b = inp.getBoundingClientRect();
+    sfDd.style.left = Math.max(8, Math.min(b.left, window.innerWidth - 300)) + 'px';
+    sfDd.style.top = Math.min(b.bottom + 4, window.innerHeight - 120) + 'px';
+    sfDd.style.minWidth = Math.max(b.width, 280) + 'px';
+    sfDd.style.display = 'block';
+  }
+
+  // ---- 資料操作 ----
+  // 把一位放進某欄（已經有就不加）；放在該組最後一位之後、空白列之前，並閃一下
+  function sfEnsure(k, rec, batch) {
+    const arr = sfData[k];
+    if (arr.some(it => it.rec && it.rec.id === rec.id)) return;
+    const g = (k === 'unveil' && sfSplit) ? sfGroups(k).find(x => x.batch === (batch || 'both')) : sfGroups(k)[0];
+    let at = -1;
+    arr.forEach((it, i) => { if (sfInGroup(g, it) && !sfEmpty(it)) at = i; });
+    if (at < 0) { const f = arr.findIndex(it => sfInGroup(g, it)); at = f < 0 ? arr.length - 1 : f - 1; }
+    const ni = sfNewRow(rec, batch || 'both'); ni.flash = true;
+    arr.splice(at + 1, 0, ni);
+    sfRenderCol(k);
+  }
+  // 設定某列的人；重複就擋下來
+  function sfSetRec(k, it, rec) {
+    if (sfData[k].some(x => x !== it && x.rec && x.rec.id === rec.id)) {
+      sfMsg(`「${rec.nameZh || rec.companyZh}」已經在這一欄了`);
+      it.rec = null; it.text = '';
+      return false;
+    }
+    sfMsg('');
+    it.rec = rec; it.text = rec.nameZh || rec.companyZh || ''; it.flash = true;
+    if (k === 'speech') { sfEnsure('roll', rec); sfEnsure('unveil', rec, 'both'); }   // 致詞必有唱名、揭幕合影
+    return true;
+  }
+  function sfPick(k, it, rec, goNext) {
+    sfSetRec(k, it, rec);
+    sfHideDd();
+    if (goNext && it.rec) sfNext(k, it); else sfRenderCol(k, it);
+  }
+  function sfNext(k, it) {
+    const arr = sfData[k], g = sfGroupOf(k, it);
+    const grp = arr.filter(x => sfInGroup(g, x));
+    const nx = grp[grp.indexOf(it) + 1];
+    if (nx && sfEmpty(nx)) { sfRenderCol(k, nx); return; }
+    const ne = sfNewRow(null, it.batch);
+    arr.splice(arr.indexOf(it) + 1, 0, ne);
+    sfRenderCol(k, ne);
+  }
+  function sfTrailEmpty(k, batch) {
+    sfNormalize(k);
+    const g = (batch && sfSplit && k === 'unveil') ? sfGroups(k).find(x => x.batch === batch) : sfGroups(k)[0];
+    const grp = sfData[k].filter(x => sfInGroup(g, x));
+    return grp[grp.length - 1];
+  }
+  function sfJump(k, it) {
+    if (k === 'unveil' && sfSplit && it.batch === 'both') { sfRenderCol('unveil', sfTrailEmpty('unveil', 'photo')); return; }
+    const ci = SF_COLS.findIndex(c => c.key === k), nk = SF_COLS[(ci + 1) % SF_COLS.length].key;
+    sfRenderCol(nk, sfTrailEmpty(nk));
+  }
+  function sfMove(k, item, target) {              // 拖到目標那一列的位置（跨梯次會順便改梯次）
+    const arr = sfData[k], s = arr.indexOf(item), t0 = arr.indexOf(target);
+    if (s < 0 || t0 < 0 || item === target) return;
+    if (k === 'unveil' && sfSplit) item.batch = target.batch;
+    arr.splice(s, 1);
+    const t = arr.indexOf(target);
+    arr.splice((s < t0 && !sfEmpty(target)) ? t + 1 : t, 0, item);
+    item.flash = true;
+    sfRenderCol(k);
+  }
+  function sfMoveToGroupEnd(k, item, g) {
+    const arr = sfData[k], s = arr.indexOf(item);
+    if (s < 0) return;
+    arr.splice(s, 1);
+    if (k === 'unveil' && sfSplit) item.batch = g.batch;
+    const ix = arr.map((x, i) => sfInGroup(g, x) ? i : -1).filter(i => i >= 0);
+    if (!ix.length) arr.push(item);
+    else { const last = ix[ix.length - 1]; arr.splice(sfEmpty(arr[last]) ? last : last + 1, 0, item); }
+    item.flash = true;
+    sfRenderCol(k);
+  }
+  function sfNudge(k, it, d) {                    // Alt＋↑↓
+    const arr = sfData[k], g = sfGroupOf(k, it);
+    const grp = arr.filter(x => sfInGroup(g, x) && !sfEmpty(x));
+    const nb = grp[grp.indexOf(it) + d];
+    if (!nb) return;
+    const a = arr.indexOf(it), b = arr.indexOf(nb);
+    arr[a] = nb; arr[b] = it; it.flash = true;
+    sfRenderCol(k, it);
+  }
+
+  // ---- 畫面 ----
+  function sfRenderCol(k, focusIt) {
+    sfNormalize(k);
+    const sec = sfSec(k), box = sec.querySelector('.sf-rows');
+    const keepScroll = box.scrollTop;
+    box.innerHTML = '';
+    const arr = sfData[k], inputs = new Map();
+    let offset = 0;
+    sfGroups(k).forEach(g => {
+      const wrap = document.createElement('div');
+      wrap.className = 'sf-grp';
+      if (g.label) { const h = document.createElement('div'); h.className = 'sf-grph ' + g.cls; h.textContent = g.label; wrap.appendChild(h); }
+      const items = arr.filter(it => sfInGroup(g, it));
+      items.forEach((it, n) => wrap.appendChild(sfBuildRow(k, it, offset + n + 1, inputs)));
+      offset += items.filter(it => !sfEmpty(it)).length;       // 第二梯接著第一梯往下編
+      wrap.addEventListener('dragover', e => { if (sfDrag && sfDrag.k === k) e.preventDefault(); });
+      wrap.addEventListener('drop', e => {
+        if (!sfDrag || sfDrag.k !== k) return;
+        e.preventDefault();
+        const d = sfDrag; sfDrag = null;
+        sfMoveToGroupEnd(k, d.item, g);
+      });
+      box.appendChild(wrap);
+    });
+    box.scrollTop = keepScroll;
+    sec.querySelector('.sf-count').textContent = arr.filter(it => it.rec).length + ' 位';
+    if (focusIt && inputs.get(focusIt)) {
+      const el = inputs.get(focusIt);
+      el.focus({ preventScroll: true });
+      const v = el.value; el.setSelectionRange(v.length, v.length);
+      el.scrollIntoView({ block: 'nearest' });
+    }
+  }
+
+  function sfBuildRow(k, it, num, inputs) {
+    const row = document.createElement('div');
+    row.className = 'sf-row' + (it.rec ? ' sf-ok' : '');
+    row.innerHTML = `<span class="sf-h" draggable="true" title="按住拖曳調整順序">⠿</span><span class="sf-n">${num}</span>
+      <div class="sf-f"><input type="text" class="sf-in" autocomplete="off" spellcheck="false" placeholder="輸入姓名…"><div class="sf-sub"></div></div>
+      <button type="button" class="sf-del" title="移除">✕</button>`;
+    const inp = row.querySelector('input'), sub = row.querySelector('.sf-sub');
+    inputs.set(it, inp);
+    inp.value = it.text;
+    if (it.flash) { row.classList.add('sf-flash'); it.flash = false; }
+    const paint = () => {
+      const bad = !it.rec && it.text.trim() && document.activeElement !== inp;
+      row.classList.toggle('sf-bad', !!bad);
+      row.classList.toggle('sf-ok', !!it.rec);
+      sub.textContent = it.rec ? [it.rec.companyZh, it.rec.titleZh].filter(Boolean).join('　') : (bad ? '找不到這個人，請改名字' : '');
+    };
+    paint();
+
+    // 拖曳
+    const hd = row.querySelector('.sf-h');
+    hd.addEventListener('dragstart', e => {
+      sfDrag = { k, item: it };
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', it.text);
+      try { e.dataTransfer.setDragImage(row, 20, 20); } catch (_) {}
+      setTimeout(() => row.classList.add('sf-dragging'), 0);
+    });
+    hd.addEventListener('dragend', () => {
+      sfDrag = null; row.classList.remove('sf-dragging');
+      sfOv.querySelectorAll('.sf-over').forEach(x => x.classList.remove('sf-over'));
+    });
+    row.addEventListener('dragover', e => {
+      if (!sfDrag || sfDrag.k !== k || sfDrag.item === it) return;
+      e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = 'move'; row.classList.add('sf-over');
+    });
+    row.addEventListener('dragleave', () => row.classList.remove('sf-over'));
+    row.addEventListener('drop', e => {
+      if (!sfDrag || sfDrag.k !== k) return;
+      e.preventDefault(); e.stopPropagation();
+      row.classList.remove('sf-over');
+      const d = sfDrag; sfDrag = null;
+      sfMove(k, d.item, it);
+    });
+
+    row.querySelector('.sf-del').addEventListener('click', () => {
+      const arr = sfData[k]; arr.splice(arr.indexOf(it), 1); sfHideDd(); sfRenderCol(k);
+    });
+
+    inp.addEventListener('input', () => {
+      it.text = inp.value; it.rec = null; sfDdIdx = 0;
+      row.classList.remove('sf-bad', 'sf-ok'); sub.textContent = '';
+      sfShowDd(inp, k, it);
+    });
+    inp.addEventListener('focus', () => { if (!it.rec && it.text.trim()) sfShowDd(inp, k, it); });
+    inp.addEventListener('blur', () => {
+      setTimeout(() => {
+        if (sfDdCtx && sfDdCtx.inp === inp) sfHideDd();
+        if (!it.rec && it.text.trim() && sfData[k].includes(it)) {   // 離開時只剩唯一人選 → 自動帶入（不重畫，免得點不到別格）
+          const hits = sfSearch(it.text);
+          if (hits.length === 1 && sfSetRec(k, it, hits[0])) {
+            it.flash = false; inp.value = it.text; paint();
+            if (!sfSec(k).contains(document.activeElement)) sfRenderCol(k);
+            return;
+          }
+        }
+        paint();
+      }, 120);
+    });
+    inp.addEventListener('paste', e => {                           // 貼上多行 → 一行一個人
+      const txt = (e.clipboardData || window.clipboardData).getData('text');
+      if (!/[\r\n]/.test(txt)) return;
+      e.preventDefault();
+      const arr = sfData[k], miss = [];
+      let at = arr.indexOf(it);
+      txt.split(/[\r\n]+/).map(s => s.replace(/^\s*\d+[\.\、\)\s]+/, '').trim()).filter(Boolean).forEach(line => {
+        const hit = sfSearch(line)[0];
+        if (!hit) { miss.push(line); return; }
+        if (arr.some(x => x.rec && x.rec.id === hit.id)) return;
+        let tgt;
+        if (arr[at] && sfEmpty(arr[at])) tgt = arr[at]; else { tgt = sfNewRow(null, it.batch); arr.splice(at, 0, tgt); }
+        tgt.rec = hit; tgt.text = hit.nameZh || hit.companyZh || ''; tgt.flash = true;
+        if (k === 'speech') { sfEnsure('roll', hit); sfEnsure('unveil', hit, 'both'); }
+        at++;
+      });
+      sfRenderCol(k, arr[at]);
+      sfMsg(miss.length ? `找不到：${miss.join('、')}` : '');
+    });
+    inp.addEventListener('keydown', e => {
+      if (e.isComposing || e.keyCode === 229) return;              // 注音／倉頡選字中的 Enter 不算
+      const ddOn = sfDdCtx && sfDdCtx.inp === inp && sfDdHits.length;
+      if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        e.preventDefault(); sfNudge(k, it, e.key === 'ArrowUp' ? -1 : 1);
+      } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && ddOn) {
+        e.preventDefault();
+        sfDdIdx = (sfDdIdx + (e.key === 'ArrowDown' ? 1 : -1) + sfDdHits.length) % sfDdHits.length;
+        sfShowDd(inp, k, it);
+      } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const all = [...sfSec(k).querySelectorAll('.sf-in')], n = all.indexOf(inp) + (e.key === 'ArrowDown' ? 1 : -1);
+        if (all[n]) { e.preventDefault(); all[n].focus(); }
+      } else if (e.key === 'Escape') {
+        sfHideDd();
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        if (!it.rec && it.text.trim()) {
+          const hits = ddOn ? sfDdHits : sfSearch(it.text);
+          if (!hits.length) { row.classList.add('sf-bad'); sub.textContent = '找不到這個人，請改名字'; return; }
+          sfPick(k, it, hits[Math.min(sfDdIdx, hits.length - 1)], true);
+        } else if (it.rec) {
+          sfHideDd(); sfNext(k, it);
+        } else {
+          sfHideDd(); sfJump(k, it);                               // 空白列 Enter → 下一欄（揭幕分梯時先到第二梯）
+        }
+      } else if (e.key === 'Backspace' && !inp.value) {
+        const arr = sfData[k], g = sfGroupOf(k, it), grp = arr.filter(x => sfInGroup(g, x)), gi = grp.indexOf(it);
+        if (gi > 0) { e.preventDefault(); arr.splice(arr.indexOf(it), 1); sfHideDd(); sfRenderCol(k, grp[gi - 1]); }
+      }
+    });
+    return row;
+  }
+
+  function sfPaintSplit() {
+    const b = document.getElementById('sf-split-btn');
+    b.classList.toggle('on', sfSplit);
+    b.textContent = sfSplit ? '✓ 分兩梯次' : '分兩梯次';
+  }
+  document.getElementById('sf-split-btn').addEventListener('click', () => {
+    sfSplit = !sfSplit; sfPaintSplit(); sfRenderCol('unveil');
+  });
+
+  function sfOpen() {
+    const fill = (k, list) => { sfData[k] = list.map(s => sfNewRow(s.record, s.batch === 'photo' ? 'photo' : 'both')); sfRenderCol(k); };
+    sfSplit = !!lineupSplit; sfPaintSplit();
+    fill('speech', scheduleOfficers); fill('roll', rollcallOfficers); fill('unveil', selectedOfficers);
+    sfMsg('');
+    sfOv.classList.add('sf-open');
+    document.body.style.overflow = 'hidden';
+    const f = sfData.speech.find(sfEmpty);
+    sfRenderCol('speech', f || sfData.speech[0]);
+  }
+  function sfClose() {
+    sfHideDd();
+    sfOv.classList.remove('sf-open');
+    document.body.style.overflow = '';
+  }
+
+  function sfApply() {
+    const bad = SF_COLS.reduce((n, c) => n + sfData[c.key].filter(it => !it.rec && it.text.trim()).length, 0);
+    if (bad && !confirm(`有 ${bad} 個名字沒有比對到已建立的貴賓，這些不會帶入。\n仍要完成嗎？`)) return;
+    const uniqItems = k => { const seen = new Set(); return sfData[k].filter(it => it.rec && !seen.has(it.rec.id) && seen.add(it.rec.id)); };
+    const speech = uniqItems('speech').map(it => it.rec);
+    const roll = uniqItems('roll').map(it => it.rec);
+    let unv = uniqItems('unveil').map(it => ({ rec: it.rec, batch: sfSplit ? it.batch : (it.batch === 'photo' ? 'photo' : 'both') }));
+    // 規則：致詞的人一定也在唱名、揭幕合影
+    speech.forEach(r => {
+      if (!roll.some(x => x.id === r.id)) roll.push(r);
+      if (!unv.some(x => x.rec.id === r.id)) unv.push({ rec: r, batch: 'both' });
+    });
+    if (sfSplit) unv = unv.filter(x => x.batch !== 'photo').concat(unv.filter(x => x.batch === 'photo'));   // 第一梯在前、第二梯接著
+    const oldType = new Map(scheduleOfficers.map(s => [s.record.id, s.speechType]));
+    selectedOfficers.length = 0; unv.forEach((x, i) => selectedOfficers.push({ order: i + 1, record: x.rec, batch: x.batch }));
+    scheduleOfficers.length = 0; speech.forEach((r, i) => scheduleOfficers.push({ order: i + 1, record: r, speechType: oldType.get(r.id) || null }));
+    rollcallOfficers.length = 0; roll.forEach((r, i) => rollcallOfficers.push({ order: i + 1, record: r }));
+    lineupSplit = sfSplit; paintSplitBtn();
+    renderGenResults();
+    renderScheduleList();
+    renderRollcallResults();
+    sfClose();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  document.getElementById('sf-done').addEventListener('click', sfApply);
+  document.getElementById('sf-skip').addEventListener('click', sfClose);
+  document.getElementById('sf-x').addEventListener('click', sfClose);
+  document.getElementById('sf-open-btn').addEventListener('click', sfOpen);
+  window.addEventListener('resize', sfHideDd);
+  sfOv.addEventListener('scroll', sfHideDd, true);
+
 </script>
 
 <style>
@@ -3492,6 +3898,65 @@
   @keyframes vnShine { from { background-position:100% 0; } to { background-position:-60% 0; } }
   @keyframes vnTwinkle { 0%,100% { opacity:0; transform:scale(.4) rotate(0deg); } 50% { opacity:1; transform:scale(1.15) rotate(90deg); } }
   @media (prefers-reduced-motion: reduce) { .v-note, .v-note::before, .v-note::after { animation:none; } .v-note::before, .v-note::after { opacity:1; } }
+
+  /* 快速填單：標題列中間的大按鈕（會閃） */
+  .sf-mid{flex:1;display:flex;justify-content:center;align-items:center;min-width:220px;}
+  .sf-big-btn{font:inherit;font-size:24px;font-weight:800;letter-spacing:.12em;padding:16px 46px;border-radius:16px;border:2px solid var(--gold-light);background:linear-gradient(135deg,var(--navy),var(--navy-light));color:#fff;cursor:pointer;animation:sfPulse 1.6s ease-in-out infinite;transition:transform .15s;}
+  .sf-big-btn:hover{transform:scale(1.06);animation-play-state:paused;box-shadow:0 0 0 8px rgba(255,211,107,.55),0 10px 26px rgba(0,0,0,.3);}
+  @keyframes sfPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,211,107,.9),0 4px 14px rgba(0,0,0,.25);background:linear-gradient(135deg,var(--navy),var(--navy-light));color:#fff;}50%{box-shadow:0 0 0 12px rgba(255,211,107,0),0 4px 22px rgba(255,211,107,.8);background:linear-gradient(135deg,#d9b25f,#ffd36b);color:var(--navy);}}
+  /* ===== 快速填單 ===== */
+  #sf-overlay{position:fixed;inset:0;z-index:1500;background:rgba(20,30,42,.62);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:2vh 2vw;}
+  #sf-overlay.sf-open{display:flex;}
+  .sf-wrap{width:min(1280px,96vw);height:min(86vh,820px);background:var(--paper);border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.4);display:flex;flex-direction:column;padding:22px 26px 18px;}
+  .sf-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px;}
+  .sf-head h2{margin:0;font-size:26px;color:var(--navy);letter-spacing:.04em;}
+  .sf-head p{margin:5px 0 0;font-size:13px;color:var(--ink-soft);}
+  .sf-x{border:0;background:#fff;width:34px;height:34px;border-radius:50%;cursor:pointer;color:var(--ink-soft);font-size:15px;box-shadow:0 1px 4px rgba(0,0,0,.15);flex:none;}
+  .sf-x:hover{background:var(--navy);color:#fff;}
+  .sf-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;}
+  .sf-col{--c:var(--navy);display:flex;flex-direction:column;min-height:0;background:#fff;border:1.5px solid var(--paper-line);border-top:5px solid var(--c);border-radius:14px;transition:box-shadow .2s,border-color .2s;}
+  .sf-col[data-k=roll]{--c:var(--gold);}
+  .sf-col[data-k=unveil]{--c:var(--ok);}
+  .sf-col:focus-within{border-color:var(--c);box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 20%,transparent),0 12px 30px rgba(0,0,0,.14);}
+  .sf-ch{display:flex;align-items:center;gap:10px;padding:14px 16px 8px;}
+  .sf-ch h3{margin:0;font-size:20px;color:var(--ink);}
+  .sf-step{width:26px;height:26px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:700;flex:none;}
+  .sf-count{margin-left:auto;font-size:12px;color:var(--ink-soft);white-space:nowrap;}
+  .sf-split{border:1.5px solid var(--ok);background:#fff;color:var(--ok);border-radius:999px;padding:3px 12px;font-size:12px;font-weight:700;cursor:pointer;}
+  .sf-split.on{background:var(--ok);color:#fff;}
+  .sf-rows{flex:1;overflow-y:auto;padding:4px 12px 14px;}
+  .sf-grph{display:inline-block;margin:10px 4px 4px;padding:3px 12px;border-radius:999px;font-size:13px;font-weight:700;}
+  .sf-grph.g1{background:#e0eee5;color:var(--ok);}
+  .sf-grph.g2{background:#f5e8cf;color:var(--warn);}
+  .sf-row{display:flex;align-items:flex-start;gap:8px;padding:6px 6px;border-radius:10px;border:1.5px solid transparent;transition:background .15s,border-color .15s;}
+  .sf-row:focus-within{background:#fbf5e6;border-color:var(--gold-light);}
+  .sf-h{cursor:grab;color:#b9b2a0;font-size:18px;line-height:34px;width:14px;flex:none;user-select:none;}
+  .sf-h:hover{color:var(--c);}
+  .sf-row:not(.sf-ok) .sf-h{visibility:hidden;}
+  .sf-n{width:26px;height:26px;margin-top:4px;border-radius:50%;background:#efeadc;color:var(--ink-soft);font-size:13px;font-weight:700;display:grid;place-items:center;flex:none;}
+  .sf-ok .sf-n{background:var(--c);color:#fff;}
+  .sf-f{flex:1;min-width:0;}
+  .sf-in{width:100%;box-sizing:border-box;font:inherit;font-size:19px;color:var(--ink);background:transparent;border:0;outline:none;height:34px;padding:0 2px;}
+  .sf-in::placeholder{color:#c9c3b2;font-size:15px;}
+  .sf-sub{font-size:12px;color:var(--ink-soft);line-height:1.35;padding:0 2px 2px;}
+  .sf-bad .sf-in{color:var(--danger);}
+  .sf-bad .sf-sub{color:var(--danger);font-weight:600;}
+  .sf-del{border:0;background:transparent;color:#b9b2a0;cursor:pointer;font-size:14px;width:26px;height:30px;opacity:0;flex:none;}
+  .sf-row:hover .sf-del,.sf-row:focus-within .sf-del{opacity:1;}
+  .sf-row:not(.sf-ok) .sf-del{display:none;}
+  .sf-del:hover{color:var(--danger);}
+  .sf-dragging{opacity:.35;}
+  .sf-over{border-top-color:var(--c);box-shadow:0 -3px 0 0 var(--c);}
+  .sf-flash{animation:sfFlash 1.7s ease-out 1;}
+  @keyframes sfFlash{0%{background:#ffd36b;box-shadow:0 0 0 6px rgba(224,170,40,.55);}25%{background:#fff;box-shadow:0 0 0 0 rgba(224,170,40,0);}50%{background:#ffd36b;box-shadow:0 0 0 5px rgba(224,170,40,.4);}100%{background:transparent;box-shadow:0 0 0 0 rgba(224,170,40,0);}}
+  #sf-dd{position:fixed;z-index:1600;background:#fff;border:1px solid var(--paper-line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.28);display:none;max-height:320px;overflow:auto;}
+  .sf-opt{padding:8px 14px;cursor:pointer;font-size:14px;color:var(--ink);}
+  .sf-opt b{font-size:17px;}
+  .sf-opt small{display:block;color:var(--ink-soft);font-size:12px;}
+  .sf-opt.on,.sf-opt:hover{background:#f3e9d6;}
+  .sf-foot{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:14px;}
+  .sf-msg{margin-right:auto;font-size:13px;color:var(--ink-soft);}
+  @media(max-width:900px){.sf-wrap{height:94vh;padding:16px;}.sf-grid{grid-template-columns:1fr;overflow-y:auto;}.sf-col{min-height:360px;}}
 </style>
 </head>
 <body>
@@ -3511,7 +3976,7 @@
     <div class="header">
       <div>
         <a href="https://taitraaah09-sudo.github.io/AllVIPWiki/2870.html" target="_blank" rel="noopener" class="btn" style="text-decoration:none; font-size:13px; display:inline-flex; margin-bottom:8px;">📜 提詞機</a>
-        <h1>長官中英一覽表<span style="font-size:15px; font-weight:700; color:var(--gold); margin-left:8px; letter-spacing:0.05em; vertical-align:middle;">V23</span><span class="v-note">1208改</span></h1>
+        <h1>長官中英一覽表<span style="font-size:15px; font-weight:700; color:var(--gold); margin-left:8px; letter-spacing:0.05em; vertical-align:middle;">V26</span><span class="v-note">1214改</span></h1>
       </div>
       <div style="display:flex; flex-direction:column; align-items:flex-end; gap:10px;">
         <button id="gen-entry-btn" class="btn btn--primary" style="font-size:15px; font-weight:700; padding:12px 28px; box-shadow:0 2px 10px rgba(28,43,58,0.25);">📋 活動組專用</button>
@@ -3563,6 +4028,9 @@
             <a href="https://taitraaah09-sudo.github.io/search/activity.html" target="_blank" rel="noopener" class="seat-link">🪑 席次圖生產系統 ＆ 手機查詢系統</a>
           </div>
           <div class="subtitle">Dossier Photo Sheet Generator</div>
+        </div>
+        <div class="sf-mid">
+          <button id="sf-open-btn" class="sf-big-btn" type="button">⚡ 快速填單</button>
         </div>
         <div class="toolbar">
           <button id="gen-back-btn" class="btn">← 返回一覽表</button>
