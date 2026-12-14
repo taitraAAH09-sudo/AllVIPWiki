@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>長官中英一覽表 V26</title>
+<title>長官中英一覽表 V28</title>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 
@@ -3120,9 +3120,9 @@
 
   // ================= 快速填單（致詞／唱名／揭幕合影 一次打完，再帶回前面） =================
   const SF_COLS = [
-    { key: 'speech', no: 1, title: '程序表致詞' },
-    { key: 'roll',   no: 2, title: '唱名名單' },
-    { key: 'unveil', no: 3, title: '揭幕／合影' }
+    { key: 'speech', no: 1, ic: '🎤', title: '程序表致詞', desc: '致詞的人會自動進唱名、揭幕' },
+    { key: 'roll',   no: 2, ic: '📣', title: '唱名名單', desc: '開場唱名的順序' },
+    { key: 'unveil', no: 3, ic: '🎀', title: '揭幕／合影', desc: '站位順序，1 號站中間' }
   ];
   const sfData = { speech: [], roll: [], unveil: [] };   // 每列 { text, rec, batch, flash }
   let sfSplit = false;                                    // 揭幕是否分兩梯
@@ -3138,7 +3138,13 @@
       <div class="sf-head">
         <div>
           <h2>⚡ 快速填單</h2>
-          <p>打名字自動比對已建立的貴賓　·　Enter 換下一號　·　空白列按 Enter 跳下一欄　·　按住 ⠿ 拖曳調整順序（Alt＋↑↓ 也可以）</p>
+          <div class="sf-keys">
+            <span>打名字自動比對已建立的貴賓</span>
+            <span><b>Enter</b>下一號</span>
+            <span>空白列 <b>Enter</b> 跳下一欄</span>
+            <span>按住 <b>⠿</b> 拖曳換位置</span>
+            <span><b>Alt</b>＋<b>↑↓</b> 移動</span>
+          </div>
         </div>
         <button type="button" class="sf-x" id="sf-x" title="關閉">✕</button>
       </div>
@@ -3146,7 +3152,8 @@
         ${SF_COLS.map(c => `
           <section class="sf-col" data-k="${c.key}">
             <div class="sf-ch">
-              <span class="sf-step">${c.no}</span><h3>${c.title}</h3>
+              <span class="sf-ic">${c.ic}</span>
+              <div class="sf-ct"><h3>${c.title}</h3><div class="sf-desc">${c.desc}</div></div>
               ${c.key === 'unveil' ? '<button type="button" class="sf-split" id="sf-split-btn">分兩梯次</button>' : ''}
               <span class="sf-count"></span>
             </div>
@@ -3154,7 +3161,8 @@
           </section>`).join('')}
       </div>
       <div class="sf-foot">
-        <div class="sf-msg" id="sf-msg">致詞的人會自動進「唱名」和「揭幕／合影」</div>
+        <div class="sf-sum" id="sf-sum"></div>
+        <div class="sf-msg" id="sf-msg"></div>
         <button type="button" id="sf-skip" class="btn">略過，手動填</button>
         <button type="button" id="sf-done" class="btn btn--primary">✓ 完成，帶回前面</button>
       </div>
@@ -3163,7 +3171,17 @@
   const sfDd = document.createElement('div');
   sfDd.id = 'sf-dd';
   document.body.appendChild(sfDd);
-  const sfMsg = t => { document.getElementById('sf-msg').textContent = t || '致詞的人會自動進「唱名」和「揭幕／合影」'; };
+  const sfMsg = t => { document.getElementById('sf-msg').textContent = t || ''; };
+  const sfAvHtml = r => r ? (r.photo ? `<img src="${r.photo}" alt="">` : esc((r.nameZh || r.companyZh || '?')[0])) : '＋';
+  function sfSummary() {
+    const el = document.getElementById('sf-sum');
+    if (!el) return;
+    const n = k => sfData[k].filter(it => it.rec).length;
+    let h = `<span class="sf-chip">致詞 <b>${n('speech')}</b></span><span class="sf-chip">唱名 <b>${n('roll')}</b></span>`;
+    if (sfSplit) { const a = sfData.unveil.filter(it => it.rec && it.batch !== 'photo').length, c = sfData.unveil.filter(it => it.rec && it.batch === 'photo').length; h += `<span class="sf-chip">第一梯 <b>${a}</b></span><span class="sf-chip">第二梯 <b>${c}</b></span>`; }
+    else h += `<span class="sf-chip">揭幕合影 <b>${n('unveil')}</b></span>`;
+    el.innerHTML = h;
+  }
   const sfSec = k => sfOv.querySelector(`.sf-col[data-k="${k}"]`);
 
   // ---- 分組（只有揭幕欄分兩梯時才有兩組）----
@@ -3212,7 +3230,7 @@
     sfDdHits.forEach((r, n) => {
       const o = document.createElement('div');
       o.className = 'sf-opt' + (n === sfDdIdx ? ' on' : '');
-      o.innerHTML = `<b>${esc(r.nameZh || r.companyZh)}</b>　${esc(r.titleZh || '')}<small>${esc(r.companyZh || '')}</small>`;
+      o.innerHTML = `<div class="sf-oav">${sfAvHtml(r)}</div><div class="sf-otx"><b>${esc(r.nameZh || r.companyZh)}</b>　${esc(r.titleZh || '')}<small>${esc(r.companyZh || '')}</small></div>`;
       o.addEventListener('mousedown', e => { e.preventDefault(); sfPick(k, it, r, true); });
       sfDd.appendChild(o);
     });
@@ -3330,6 +3348,7 @@
     });
     box.scrollTop = keepScroll;
     sec.querySelector('.sf-count').textContent = arr.filter(it => it.rec).length + ' 位';
+    sfSummary();
     if (focusIt && inputs.get(focusIt)) {
       const el = inputs.get(focusIt);
       el.focus({ preventScroll: true });
@@ -3341,10 +3360,10 @@
   function sfBuildRow(k, it, num, inputs) {
     const row = document.createElement('div');
     row.className = 'sf-row' + (it.rec ? ' sf-ok' : '');
-    row.innerHTML = `<span class="sf-h" draggable="true" title="按住拖曳調整順序">⠿</span><span class="sf-n">${num}</span>
+    row.innerHTML = `<span class="sf-h" draggable="true" title="按住拖曳調整順序">⠿</span><span class="sf-n">${num}</span><div class="sf-av"></div>
       <div class="sf-f"><input type="text" class="sf-in" autocomplete="off" spellcheck="false" placeholder="輸入姓名…"><div class="sf-sub"></div></div>
       <button type="button" class="sf-del" title="移除">✕</button>`;
-    const inp = row.querySelector('input'), sub = row.querySelector('.sf-sub');
+    const inp = row.querySelector('input'), sub = row.querySelector('.sf-sub'), av = row.querySelector('.sf-av');
     inputs.set(it, inp);
     inp.value = it.text;
     if (it.flash) { row.classList.add('sf-flash'); it.flash = false; }
@@ -3352,6 +3371,7 @@
       const bad = !it.rec && it.text.trim() && document.activeElement !== inp;
       row.classList.toggle('sf-bad', !!bad);
       row.classList.toggle('sf-ok', !!it.rec);
+      av.innerHTML = sfAvHtml(it.rec);
       sub.textContent = it.rec ? [it.rec.companyZh, it.rec.titleZh].filter(Boolean).join('　') : (bad ? '找不到這個人，請改名字' : '');
     };
     paint();
@@ -3388,7 +3408,7 @@
 
     inp.addEventListener('input', () => {
       it.text = inp.value; it.rec = null; sfDdIdx = 0;
-      row.classList.remove('sf-bad', 'sf-ok'); sub.textContent = '';
+      row.classList.remove('sf-bad', 'sf-ok'); sub.textContent = ''; av.innerHTML = '＋'; sfSummary();
       sfShowDd(inp, k, it);
     });
     inp.addEventListener('focus', () => { if (!it.rec && it.text.trim()) sfShowDd(inp, k, it); });
@@ -3398,7 +3418,7 @@
         if (!it.rec && it.text.trim() && sfData[k].includes(it)) {   // 離開時只剩唯一人選 → 自動帶入（不重畫，免得點不到別格）
           const hits = sfSearch(it.text);
           if (hits.length === 1 && sfSetRec(k, it, hits[0])) {
-            it.flash = false; inp.value = it.text; paint();
+            it.flash = false; inp.value = it.text; paint(); sfSummary();
             if (!sfSec(k).contains(document.activeElement)) sfRenderCol(k);
             return;
           }
@@ -3905,58 +3925,78 @@
   .sf-big-btn:hover{transform:scale(1.06);animation-play-state:paused;box-shadow:0 0 0 8px rgba(255,211,107,.55),0 10px 26px rgba(0,0,0,.3);}
   @keyframes sfPulse{0%,100%{box-shadow:0 0 0 0 rgba(255,211,107,.9),0 4px 14px rgba(0,0,0,.25);background:linear-gradient(135deg,var(--navy),var(--navy-light));color:#fff;}50%{box-shadow:0 0 0 12px rgba(255,211,107,0),0 4px 22px rgba(255,211,107,.8);background:linear-gradient(135deg,#d9b25f,#ffd36b);color:var(--navy);}}
   /* ===== 快速填單 ===== */
-  #sf-overlay{position:fixed;inset:0;z-index:1500;background:rgba(20,30,42,.62);backdrop-filter:blur(3px);display:none;align-items:center;justify-content:center;padding:2vh 2vw;}
+  #sf-overlay{position:fixed;inset:0;z-index:1500;background:radial-gradient(circle at 50% 25%,rgba(44,66,88,.74),rgba(12,20,30,.86));backdrop-filter:blur(4px);display:none;align-items:center;justify-content:center;padding:2vh 2vw;}
   #sf-overlay.sf-open{display:flex;}
-  .sf-wrap{width:min(1280px,96vw);height:min(86vh,820px);background:var(--paper);border-radius:18px;box-shadow:0 30px 80px rgba(0,0,0,.4);display:flex;flex-direction:column;padding:22px 26px 18px;}
-  .sf-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:14px;}
-  .sf-head h2{margin:0;font-size:26px;color:var(--navy);letter-spacing:.04em;}
-  .sf-head p{margin:5px 0 0;font-size:13px;color:var(--ink-soft);}
-  .sf-x{border:0;background:#fff;width:34px;height:34px;border-radius:50%;cursor:pointer;color:var(--ink-soft);font-size:15px;box-shadow:0 1px 4px rgba(0,0,0,.15);flex:none;}
-  .sf-x:hover{background:var(--navy);color:#fff;}
-  .sf-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;}
-  .sf-col{--c:var(--navy);display:flex;flex-direction:column;min-height:0;background:#fff;border:1.5px solid var(--paper-line);border-top:5px solid var(--c);border-radius:14px;transition:box-shadow .2s,border-color .2s;}
+  .sf-wrap{width:min(1320px,96vw);height:min(90vh,860px);background:linear-gradient(180deg,#fbf9f3,#f1ede2);border-radius:24px;box-shadow:0 40px 100px rgba(0,0,0,.55);display:flex;flex-direction:column;overflow:hidden;animation:sfIn .3s cubic-bezier(.2,.9,.3,1.15);}
+  @keyframes sfIn{from{opacity:0;transform:translateY(20px) scale(.96);}to{opacity:1;transform:none;}}
+  .sf-head{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 28px;background:linear-gradient(120deg,var(--navy),var(--navy-light));color:#fff;border-bottom:4px solid var(--gold);}
+  .sf-head h2{margin:0;font-size:30px;color:#fff;letter-spacing:.1em;}
+  .sf-keys{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;}
+  .sf-keys span{font-size:12.5px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);padding:3px 12px;border-radius:999px;color:#eadfc6;}
+  .sf-keys b{background:var(--gold-light);color:var(--navy);padding:0 7px;border-radius:5px;margin-right:4px;font-size:11.5px;}
+  .sf-x{border:0;background:rgba(255,255,255,.14);width:38px;height:38px;border-radius:50%;cursor:pointer;color:#fff;font-size:16px;flex:none;transition:background .15s,transform .15s;}
+  .sf-x:hover{background:var(--danger);transform:rotate(90deg);}
+  .sf-grid{flex:1;min-height:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:22px;padding:22px 28px 8px;}
+  .sf-col{--c:var(--navy);display:flex;flex-direction:column;min-height:0;background:#fff;border:1.5px solid var(--paper-line);border-radius:20px;overflow:hidden;box-shadow:0 6px 20px rgba(28,43,58,.08);transition:box-shadow .2s,border-color .2s,transform .2s;}
   .sf-col[data-k=roll]{--c:var(--gold);}
   .sf-col[data-k=unveil]{--c:var(--ok);}
-  .sf-col:focus-within{border-color:var(--c);box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 20%,transparent),0 12px 30px rgba(0,0,0,.14);}
-  .sf-ch{display:flex;align-items:center;gap:10px;padding:14px 16px 8px;}
-  .sf-ch h3{margin:0;font-size:20px;color:var(--ink);}
-  .sf-step{width:26px;height:26px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;font-size:14px;font-weight:700;flex:none;}
-  .sf-count{margin-left:auto;font-size:12px;color:var(--ink-soft);white-space:nowrap;}
-  .sf-split{border:1.5px solid var(--ok);background:#fff;color:var(--ok);border-radius:999px;padding:3px 12px;font-size:12px;font-weight:700;cursor:pointer;}
+  .sf-col:focus-within{border-color:var(--c);transform:translateY(-3px);box-shadow:0 0 0 4px color-mix(in srgb,var(--c) 22%,transparent),0 18px 40px rgba(28,43,58,.18);}
+  .sf-ch{display:flex;align-items:center;gap:12px;padding:16px 18px 14px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 16%,#fff),#fff);border-bottom:1px solid var(--paper-line);position:relative;}
+  .sf-ch::before{content:"";position:absolute;left:0;right:0;top:0;height:5px;background:var(--c);}
+  .sf-ic{font-size:30px;line-height:1;}
+  .sf-ct{min-width:0;}
+  .sf-ch h3{margin:0;font-size:21px;color:var(--ink);}
+  .sf-desc{font-size:12px;color:var(--ink-soft);margin-top:2px;}
+  .sf-count{margin-left:auto;background:var(--c);color:#fff;border-radius:999px;padding:3px 13px;font-size:13px;font-weight:700;white-space:nowrap;}
+  .sf-split{margin-left:auto;border:1.5px solid var(--ok);background:#fff;color:var(--ok);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:700;cursor:pointer;white-space:nowrap;}
+  .sf-split + .sf-count{margin-left:0;}
   .sf-split.on{background:var(--ok);color:#fff;}
-  .sf-rows{flex:1;overflow-y:auto;padding:4px 12px 14px;}
-  .sf-grph{display:inline-block;margin:10px 4px 4px;padding:3px 12px;border-radius:999px;font-size:13px;font-weight:700;}
+  .sf-rows{flex:1;overflow-y:auto;padding:6px 14px 16px;scrollbar-width:thin;}
+  .sf-grph{display:inline-block;margin:12px 2px 2px;padding:4px 14px;border-radius:999px;font-size:13px;font-weight:700;}
   .sf-grph.g1{background:#e0eee5;color:var(--ok);}
   .sf-grph.g2{background:#f5e8cf;color:var(--warn);}
-  .sf-row{display:flex;align-items:flex-start;gap:8px;padding:6px 6px;border-radius:10px;border:1.5px solid transparent;transition:background .15s,border-color .15s;}
-  .sf-row:focus-within{background:#fbf5e6;border-color:var(--gold-light);}
-  .sf-h{cursor:grab;color:#b9b2a0;font-size:18px;line-height:34px;width:14px;flex:none;user-select:none;}
+  .sf-row{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 6px;margin:8px 0;background:#fff;border:1.5px solid #ece6d6;border-radius:16px;box-shadow:0 1px 3px rgba(0,0,0,.04);transition:background .15s,border-color .15s,box-shadow .15s;}
+  .sf-row.sf-ok{background:linear-gradient(90deg,color-mix(in srgb,var(--c) 9%,#fff),#fff 70%);}
+  .sf-row:focus-within{background:#fffbea;border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 22%,transparent);}
+  .sf-h{cursor:grab;color:#b9b2a0;font-size:18px;width:14px;flex:none;user-select:none;text-align:center;}
   .sf-h:hover{color:var(--c);}
   .sf-row:not(.sf-ok) .sf-h{visibility:hidden;}
-  .sf-n{width:26px;height:26px;margin-top:4px;border-radius:50%;background:#efeadc;color:var(--ink-soft);font-size:13px;font-weight:700;display:grid;place-items:center;flex:none;}
+  .sf-n{width:24px;height:24px;border-radius:8px;background:#efeadc;color:var(--ink-soft);font-size:13px;font-weight:700;display:grid;place-items:center;flex:none;}
   .sf-ok .sf-n{background:var(--c);color:#fff;}
+  .sf-av{width:46px;height:46px;border-radius:50%;flex:none;overflow:hidden;background:#efeadc;color:var(--navy);display:grid;place-items:center;font-weight:700;font-size:19px;border:2px solid #fff;box-shadow:0 0 0 1.5px var(--paper-line);}
+  .sf-av img{width:100%;height:100%;object-fit:cover;object-position:top;}
+  .sf-row:not(.sf-ok) .sf-av{background:transparent;border:2px dashed #d8d1bd;box-shadow:none;color:#cfc8b3;font-size:22px;font-weight:400;}
   .sf-f{flex:1;min-width:0;}
-  .sf-in{width:100%;box-sizing:border-box;font:inherit;font-size:19px;color:var(--ink);background:transparent;border:0;outline:none;height:34px;padding:0 2px;}
-  .sf-in::placeholder{color:#c9c3b2;font-size:15px;}
-  .sf-sub{font-size:12px;color:var(--ink-soft);line-height:1.35;padding:0 2px 2px;}
+  .sf-in{width:100%;box-sizing:border-box;font:inherit;font-size:20px;font-weight:600;color:var(--ink);background:transparent;border:0;outline:none;height:32px;padding:0 2px;}
+  .sf-in::placeholder{color:#c9c3b2;font-size:15px;font-weight:400;}
+  .sf-sub{font-size:12px;color:var(--ink-soft);line-height:1.35;padding:0 2px;}
+  .sf-bad{border-color:var(--danger);background:#fdf1ef;}
   .sf-bad .sf-in{color:var(--danger);}
   .sf-bad .sf-sub{color:var(--danger);font-weight:600;}
-  .sf-del{border:0;background:transparent;color:#b9b2a0;cursor:pointer;font-size:14px;width:26px;height:30px;opacity:0;flex:none;}
+  .sf-del{border:0;background:transparent;color:#b9b2a0;cursor:pointer;font-size:14px;width:26px;height:30px;opacity:0;flex:none;border-radius:8px;}
   .sf-row:hover .sf-del,.sf-row:focus-within .sf-del{opacity:1;}
   .sf-row:not(.sf-ok) .sf-del{display:none;}
-  .sf-del:hover{color:var(--danger);}
+  .sf-del:hover{color:#fff;background:var(--danger);}
   .sf-dragging{opacity:.35;}
-  .sf-over{border-top-color:var(--c);box-shadow:0 -3px 0 0 var(--c);}
+  .sf-over{border-color:var(--c);box-shadow:0 -4px 0 0 var(--c);}
   .sf-flash{animation:sfFlash 1.7s ease-out 1;}
-  @keyframes sfFlash{0%{background:#ffd36b;box-shadow:0 0 0 6px rgba(224,170,40,.55);}25%{background:#fff;box-shadow:0 0 0 0 rgba(224,170,40,0);}50%{background:#ffd36b;box-shadow:0 0 0 5px rgba(224,170,40,.4);}100%{background:transparent;box-shadow:0 0 0 0 rgba(224,170,40,0);}}
-  #sf-dd{position:fixed;z-index:1600;background:#fff;border:1px solid var(--paper-line);border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.28);display:none;max-height:320px;overflow:auto;}
-  .sf-opt{padding:8px 14px;cursor:pointer;font-size:14px;color:var(--ink);}
-  .sf-opt b{font-size:17px;}
+  @keyframes sfFlash{0%{background:#ffd36b;box-shadow:0 0 0 7px rgba(224,170,40,.55);}25%{background:#fff;box-shadow:0 0 0 0 rgba(224,170,40,0);}50%{background:#ffd36b;box-shadow:0 0 0 6px rgba(224,170,40,.4);}100%{background:transparent;box-shadow:0 0 0 0 rgba(224,170,40,0);}}
+  #sf-dd{position:fixed;z-index:1600;background:#fff;border:1px solid var(--paper-line);border-radius:14px;box-shadow:0 14px 36px rgba(0,0,0,.3);display:none;max-height:340px;overflow:auto;padding:5px;}
+  .sf-opt{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:10px;cursor:pointer;font-size:14px;color:var(--ink);}
+  .sf-oav{width:38px;height:38px;border-radius:50%;overflow:hidden;background:#efeadc;display:grid;place-items:center;font-weight:700;color:var(--navy);flex:none;}
+  .sf-oav img{width:100%;height:100%;object-fit:cover;object-position:top;}
+  .sf-otx b{font-size:17px;}
   .sf-opt small{display:block;color:var(--ink-soft);font-size:12px;}
-  .sf-opt.on,.sf-opt:hover{background:#f3e9d6;}
-  .sf-foot{display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap;margin-top:14px;}
-  .sf-msg{margin-right:auto;font-size:13px;color:var(--ink-soft);}
-  @media(max-width:900px){.sf-wrap{height:94vh;padding:16px;}.sf-grid{grid-template-columns:1fr;overflow-y:auto;}.sf-col{min-height:360px;}}
+  .sf-opt.on,.sf-opt:hover{background:#f6ecd7;}
+  .sf-foot{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:14px 28px 18px;background:rgba(255,255,255,.65);border-top:1px solid var(--paper-line);}
+  .sf-sum{display:flex;gap:8px;flex-wrap:wrap;}
+  .sf-chip{font-size:13px;padding:4px 13px;border-radius:999px;background:#fff;border:1px solid var(--paper-line);color:var(--ink);}
+  .sf-chip b{color:var(--gold);font-size:15px;}
+  .sf-msg{margin-right:auto;font-size:13px;color:var(--warn);font-weight:600;}
+  .sf-foot .btn{padding:12px 22px;font-size:15px;}
+  #sf-done{padding:13px 34px;font-size:17px;font-weight:800;letter-spacing:.06em;background:linear-gradient(135deg,var(--gold),#dcb865);color:var(--navy);border:0;border-radius:12px;box-shadow:0 6px 18px rgba(176,141,87,.5);}
+  #sf-done:hover{transform:translateY(-2px);box-shadow:0 10px 24px rgba(176,141,87,.6);}
+  @media(max-width:900px){.sf-wrap{height:95vh;}.sf-grid{grid-template-columns:1fr;overflow-y:auto;padding:14px;}.sf-col{min-height:380px;}.sf-head{padding:14px 16px;}.sf-head h2{font-size:22px;}}
 </style>
 </head>
 <body>
@@ -3976,7 +4016,7 @@
     <div class="header">
       <div>
         <a href="https://taitraaah09-sudo.github.io/AllVIPWiki/2870.html" target="_blank" rel="noopener" class="btn" style="text-decoration:none; font-size:13px; display:inline-flex; margin-bottom:8px;">📜 提詞機</a>
-        <h1>長官中英一覽表<span style="font-size:15px; font-weight:700; color:var(--gold); margin-left:8px; letter-spacing:0.05em; vertical-align:middle;">V26</span><span class="v-note">1214改</span></h1>
+        <h1>長官中英一覽表<span style="font-size:15px; font-weight:700; color:var(--gold); margin-left:8px; letter-spacing:0.05em; vertical-align:middle;">V28</span><span class="v-note">1214改</span></h1>
       </div>
       <div style="display:flex; flex-direction:column; align-items:flex-end; gap:10px;">
         <button id="gen-entry-btn" class="btn btn--primary" style="font-size:15px; font-weight:700; padding:12px 28px; box-shadow:0 2px 10px rgba(28,43,58,0.25);">📋 活動組專用</button>
